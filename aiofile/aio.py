@@ -117,6 +117,7 @@ class AIOFile:
     _file_obj: Optional[FileIOType]
     _file_obj_owner: bool
     _encoding: str
+    _errors: str | None
     _executor: Optional[Executor]
     mode: FileMode
     __open_result: "Optional[asyncio.Future[FileIOType]]"
@@ -124,6 +125,7 @@ class AIOFile:
     def __init__(
         self, filename: Union[str, Path],
         mode: str = "r", encoding: str = "utf-8",
+        errors: str | None = None,
         context: Optional[AsyncioContextBase] = None,
         executor: Optional[Executor] = None,
     ):
@@ -138,6 +140,7 @@ class AIOFile:
         self._file_obj = None
         self._file_obj_owner = True
         self._encoding = encoding
+        self._errors = errors
         self._executor = executor
         self._clone_lock = asyncio.Lock()
         self._clones = 0
@@ -168,6 +171,10 @@ class AIOFile:
     @property
     def encoding(self) -> str:
         return self._encoding
+
+    @property
+    def errors(self) -> str | None:
+        return self._errors
 
     @property
     def closed(self) -> bool:
@@ -266,10 +273,12 @@ class AIOFile:
         return await self.write_bytes(bytes_data, offset)
 
     def encode_bytes(self, data: str) -> bytes:
-        return data.encode(self._encoding)
+        args = (self._errors,) if self._errors is not None else ()
+        return data.encode(self._encoding, *args)
 
     def decode_bytes(self, data: bytes) -> str:
-        return data.decode(self._encoding)
+        args = (self._errors,) if self._errors is not None else ()
+        return data.decode(self._encoding, *args)
 
     async def write_bytes(self, data: bytes, offset: int = 0) -> int:
         data_size = len(data)

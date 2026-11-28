@@ -542,6 +542,48 @@ async def test_async_open(async_open, temp_file):
         assert await fp.read(2) == "🦠📱"
 
 
+async def test_async_open_latin_1(async_open, temp_file):
+    # The copyright symbol is 0xA9 in Latin-1, but two bytes 0xC2 0xA9 in UTF-8.
+
+    async with async_open(temp_file, "w+", encoding="latin-1") as afp:
+        text = "Copyright: ©"
+        await afp.write(text)
+
+    with open(temp_file, mode="rb") as f:
+        assert f.read() == b"Copyright: \xa9"
+
+    async with async_open(temp_file, "r", encoding="latin-1") as afp:
+        assert await afp.read() == text
+
+
+async def test_async_open_encoding_error(async_open, temp_file):
+    # The flag symbol does not encode to Latin-1.
+    unicode_only = "Flag: 🏁"
+
+    async with async_open(temp_file, "w+", encoding="latin-1") as afp:
+        with pytest.raises(UnicodeEncodeError):
+            await afp.write(unicode_only)
+
+    async with async_open(temp_file, "w+", encoding="latin-1", errors="replace") as afp:
+        assert await afp.write(unicode_only) == 7 == len(unicode_only)
+
+    # The copyright symbol is 0xA9 in Latin-1, but two bytes 0xC2 0xA9 in UTF-8.
+    # Attempting to decode it as unicode will fail.
+    text = "Copyright: ©"
+
+    with open(temp_file, mode="r+b") as f:
+        assert f.read() == b"Flag: ?", "Wrong content written"
+        f.seek(0)
+        f.write(text.encode("latin-1"))
+
+    async with async_open(temp_file, "r", encoding="utf-8") as afp:
+        with pytest.raises(UnicodeDecodeError):
+            assert await afp.read() == ""
+
+    async with async_open(temp_file, "r", encoding="utf-8", errors="replace") as afp:
+        assert await afp.read() == "Copyright: �", "Wrong content read"
+
+
 async def test_async_open_unicode(aio_file_maker, async_open, temp_file):
     async with aio_file_maker(temp_file, "w+") as afp:
         data = "🏁💾🏴‍☠️"

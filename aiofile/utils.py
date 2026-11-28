@@ -20,17 +20,24 @@ ENCODING_MAP = MappingProxyType({
 
 async def unicode_reader(
     afp: AIOFile, chunk_size: int, offset: int, encoding: str = "utf-8",
+    errors: str | None = None,
 ) -> Tuple[int, str]:
+    kwargs = {}
+    if errors is not None:
+        kwargs['errors'] = errors
 
     if chunk_size < 0:
         chunk_bytes = await afp.read_bytes(-1, offset)
-        return len(chunk_bytes), chunk_bytes.decode(encoding=encoding)
+        return (
+            len(chunk_bytes),
+            chunk_bytes.decode(encoding=encoding, **kwargs),
+        )
 
     last_error = None
     for retry in range(ENCODING_MAP.get(encoding, 4)):
         chunk_bytes = await afp.read_bytes(chunk_size + retry, offset)
         try:
-            chunk = chunk_bytes.decode(encoding=encoding)
+            chunk = chunk_bytes.decode(encoding=encoding, **kwargs)
             break
         except UnicodeDecodeError as e:
             last_error = e
@@ -43,7 +50,7 @@ async def unicode_reader(
 
 
 class Reader(collections.abc.AsyncIterable):
-    __slots__ = "_chunk_size", "__offset", "file", "__lock", "encoding"
+    __slots__ = "_chunk_size", "__offset", "file", "__lock", "encoding", "errors"
 
     CHUNK_SIZE = 32 * 1024
 
@@ -58,6 +65,7 @@ class Reader(collections.abc.AsyncIterable):
         self._chunk_size = int(chunk_size)
         self.file = aio_file
         self.encoding = self.file.encoding
+        self.errors = self.file.errors
 
     async def read_chunk(self) -> Union[str, bytes]:
         async with self.__lock:
@@ -69,7 +77,7 @@ class Reader(collections.abc.AsyncIterable):
             else:
                 chunk_size, chunk = await unicode_reader(
                     self.file, self._chunk_size, self.__offset,
-                    encoding=self.encoding,
+                    encoding=self.encoding, errors=self.errors,
                 )
         self.__offset += chunk_size
         return chunk
@@ -274,6 +282,7 @@ class TextFileWrapper(FileIOWrapperBase):
             raise ValueError("Expected file in text mode")
         super().__init__(afp)
         self.encoding = self.file.encoding
+        self.errors = self.file.errors
 
     async def __read(self, length: int) -> str:
         offset = self._offset
@@ -281,6 +290,7 @@ class TextFileWrapper(FileIOWrapperBase):
         while length < 0 or length > len(chunk):
             part_offset, part = await unicode_reader(
                 self.file, length, offset, self.encoding,
+                errors=self.errors,
             )
 
             if not part:
@@ -302,8 +312,9 @@ class TextFileWrapper(FileIOWrapperBase):
             return await self.__read(length)
 
     async def write(self, data: str) -> int:
+        args = (self.errors,) if self.errors is not None else ()
         async with self._lock:
-            data_bytes = data.encode(self.encoding)
+            data_bytes = data.encode(self.encoding, *args)
             operation = self.file.write_bytes(data_bytes, self._offset)
             self._offset += len(data_bytes)
 
